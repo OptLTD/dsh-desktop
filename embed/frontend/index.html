@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeepSeek Harness</title>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --panel: #ffffff;
+      --line: #e2e5ea;
+      --text: #1a1d21;
+      --muted: #6b7280;
+      --accent: #0f9d92;
+      --warn: #b45309;
+      --err: #dc2626;
+      --ok: #16a34a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .wrap {
+      min-height: 100%;
+      display: flex; flex-direction: column;
+      padding: 52px 40px 24px;
+      max-width: 720px; margin: 0 auto;
+    }
+    header h1 {
+      margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: 0.02em;
+    }
+    header p { margin: 0; color: var(--muted); }
+    .card {
+      margin-top: 28px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    }
+    .row { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+    .label { font-size: 13px; color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .err { color: var(--err); }
+    .phase {
+      margin-top: 10px; font-size: 13px;
+    }
+    .actions { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .toolbar {
+      margin-top: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .toolbar-start {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-width: 0;
+    }
+    .toolbar-end {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .toolbar-start .hint { margin-top: 8px; margin-bottom: 0; }
+    button {
+      appearance: none; border: 1px solid var(--line);
+      background: #fff; color: var(--text);
+      border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 13px;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; padding: 6px 10px; background: #fff; }
+    .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+    pre {
+      margin: 16px 0 0;
+      background: #f3f4f6;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+      height: 280px;
+      overflow: auto;
+      color: #4b5563;
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .hint { margin-top: 12px; color: var(--muted); font-size: 12px; }
+    .title-drag {
+      position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 20;
+      --wails-draggable: drag;
+      -webkit-app-region: drag;
+    }
+    .seg button, button {
+      --wails-draggable: no-drag;
+      -webkit-app-region: no-drag;
+    }
+  </style>
+</head>
+<body>
+  <div class="title-drag" aria-hidden="true"></div>
+  <div class="wrap">
+    <header>
+      <h1>DeepSeek Harness</h1>
+      <p>正在准备本地服务 · http://127.0.0.1:3080</p>
+    </header>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="label">Node.js</div>
+          <div id="node-status" class="warn">检测中…</div>
+        </div>
+        <div>
+          <div class="label">npm / npx</div>
+          <div id="npm-status" class="warn">检测中…</div>
+        </div>
+      </div>
+      <div id="phase" class="phase warn">正在检测运行环境</div>
+      <div id="error" class="phase err" hidden></div>
+
+      <div class="toolbar" id="mirror-actions">
+        <div class="toolbar-start">
+          <div class="seg">
+            <button id="mode-mainland" class="on" type="button">国内镜像</button>
+            <button id="mode-standard" type="button">官方源</button>
+          </div>
+          <p class="hint" id="mirror-hint">启动 DeepSeek Harness 需要先安装部分依赖。</p>
+          <p class="hint" id="install-hint" hidden>
+            将安装到用户目录，无需管理员权限。完成后会自动启动。
+          </p>
+        </div>
+        <div class="toolbar-end" id="install-actions" hidden>
+          <button id="btn-install" class="primary" type="button">开始安装</button>
+          <button id="btn-retry" type="button">重新检测</button>
+        </div>
+      </div>
+    </div>
+
+    <pre id="logs">等待日志…</pre>
+  </div>
+  <script>
+    let mode = 'mainland'
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts)
+      if (!res.ok) {
+        const text = await res.text()
+        throw new Error(text || res.statusText)
+      }
+      return res.json()
+    }
+
+    const phaseText = {
+      detecting: '正在检测运行环境',
+      need_install: '需要先安装运行依赖',
+      installing: '正在安装依赖，请稍候…',
+      starting: '正在启动 DeepSeek Harness，首次可能需要几分钟…',
+      ready: '服务已就绪，正在打开界面…',
+      error: '启动失败',
+    }
+
+    function setText(id, text, cls) {
+      const el = document.getElementById(id)
+      el.textContent = text || ''
+      el.className = cls || ''
+    }
+
+    function binLabel(b, name) {
+      if (!b || !b.found) return { text: name + ' 未找到', cls: 'warn' }
+      return { text: (b.version || name + ' 已找到'), cls: 'ok' }
+    }
+
+    async function refresh() {
+      try {
+        const st = await api('/api/status')
+        const rt = st.runtime || {}
+        const node = binLabel(rt.node, 'Node')
+        setText('node-status', node.text + (rt.satisfies === false && rt.node && rt.node.found ? '（版本过低）' : ''), rt.satisfies ? 'ok' : 'warn')
+        const npmOk = rt.npm && rt.npm.found && rt.npx && rt.npx.found
+        if (npmOk) {
+          setText('npm-status', (rt.npm.version || 'npm') + ' / npx 就绪', 'ok')
+        } else if (rt.node && rt.node.found) {
+          setText('npm-status', 'npm 不完整，请重新安装 Node', 'warn')
+        } else {
+          setText('npm-status', 'npm 或 npx 未找到', 'warn')
+        }
+
+        const phase = st.phase || 'detecting'
+        setText('phase', phaseText[phase] || phase, phase === 'error' ? 'err' : (phase === 'ready' ? 'ok' : 'warn'))
+        const errEl = document.getElementById('error')
+        if (st.error) { errEl.hidden = false; errEl.textContent = st.error } else { errEl.hidden = true }
+
+        const need = phase === 'need_install' || phase === 'error' || phase === 'installing'
+        document.getElementById('install-actions').hidden = !need
+        document.getElementById('install-hint').hidden = phase !== 'need_install' && phase !== 'installing'
+        document.getElementById('mirror-actions').hidden = phase === 'ready'
+        document.getElementById('mirror-hint').hidden = phase === 'ready'
+        document.getElementById('btn-install').disabled = phase === 'installing' || phase === 'starting' || phase === 'ready'
+        document.getElementById('btn-install').textContent = phase === 'installing' ? '正在安装…' : '开始安装'
+
+        if (st.mirror && st.mirror !== mode) {
+          mode = st.mirror
+          document.getElementById('mode-mainland').classList.toggle('on', mode === 'mainland')
+          document.getElementById('mode-standard').classList.toggle('on', mode === 'standard')
+        }
+
+        if (st.logs) {
+          const el = document.getElementById('logs')
+          el.textContent = st.logs
+          el.scrollTop = el.scrollHeight
+        }
+        if (phase === 'ready' && st.url) {
+          window.location.href = st.url
+        }
+      } catch (e) {
+        setText('phase', '无法连接桌面服务: ' + (e.message || e), 'err')
+      }
+    }
+
+    async function setMirror(next) {
+      mode = next
+      document.getElementById('mode-mainland').classList.toggle('on', mode === 'mainland')
+      document.getElementById('mode-standard').classList.toggle('on', mode === 'standard')
+      try {
+        await api('/api/mirror', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        })
+      } catch (_) {}
+    }
+    document.getElementById('mode-mainland').onclick = () => { setMirror('mainland') }
+    document.getElementById('mode-standard').onclick = () => { setMirror('standard') }
+    document.getElementById('btn-install').onclick = async () => {
+      try {
+        await api('/api/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        })
+      } catch (e) {
+        document.getElementById('error').hidden = false
+        document.getElementById('error').textContent = e.message || String(e)
+      }
+      refresh()
+    }
+    document.getElementById('btn-retry').onclick = async () => {
+      try { await api('/api/retry', { method: 'POST' }) } catch (_) {}
+      refresh()
+    }
+
+    refresh()
+    setInterval(refresh, 800)
+  </script>
+</body>
+</html>
