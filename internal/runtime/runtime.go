@@ -36,9 +36,6 @@ type Info struct {
 // Node ^22.19.0 || >=24.0.0 (Node 23 is not accepted).
 func Detect() Info {
 	RefreshPATH()
-	if info, ok := probeComplete(appdir.NodeBinDir()); ok {
-		return info
-	}
 	info := Info{
 		Node: detectBinary([]string{"node"}),
 		Npm:  detectBinary([]string{"npm"}),
@@ -64,6 +61,12 @@ func Detect() Info {
 	}
 	if !shimLayoutOK(info.Npx.Path, "npx") {
 		info.Npx = Binary{}
+	}
+	if info.Node.Found && info.Npm.Found && info.Satisfies {
+		return info
+	}
+	if portable, ok := probeComplete(appdir.NodeBinDir()); ok {
+		return portable
 	}
 	return info
 }
@@ -263,6 +266,14 @@ func knownPathDirs() []string {
 	dirs := []string{
 		appdir.NodeBinDir(),
 		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".volta", "bin"),
+		filepath.Join(home, ".asdf", "shims"),
+		filepath.Join(home, ".nodenv", "shims"),
+		filepath.Join(home, ".fnm", "aliases", "default", "bin"),
+		filepath.Join(home, ".local", "share", "fnm", "aliases", "default", "bin"),
+	}
+	if nvm, err := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")); err == nil {
+		dirs = append(dirs, nvm...)
 	}
 	if goruntime.GOOS == "darwin" {
 		dirs = append(dirs, "/usr/local/bin", "/opt/homebrew/bin", "/usr/local/nodejs/bin")
@@ -290,10 +301,13 @@ func knownPathDirs() []string {
 	return existing
 }
 
-// RefreshPATH merges newly installed Node locations into the process PATH.
+// RefreshPATH imports the user's login-shell environment (once), then merges
+// well-known Node locations and the portable install into PATH.
 func RefreshPATH() {
-	parts := []string{appdir.NodeBinDir(), os.Getenv("PATH"), registryPATH()}
+	EnsureUserEnv()
+	parts := []string{os.Getenv("PATH"), darwinLaunchctlPATH(), darwinPathHelperPATH(), registryPATH()}
 	parts = append(parts, knownPathDirs()...)
+	parts = append(parts, appdir.NodeBinDir())
 	merged := mergePATH(parts...)
 	if merged != "" {
 		_ = os.Setenv("PATH", merged)
@@ -308,7 +322,7 @@ func mergePATH(parts ...string) string {
 	for _, part := range parts {
 		for _, entry := range strings.Split(part, sep) {
 			entry = strings.TrimSpace(entry)
-			if entry == "" {
+			if entry == "" || entry == "." {
 				continue
 			}
 			key := entry

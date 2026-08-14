@@ -34,6 +34,8 @@ func isIgnoredPath(path string) bool {
 	return strings.Contains(lower, `\windowsapps\`)
 }
 
+func loginShellPATH() string { return "" }
+
 func knownWindowsShims(name string) []string {
 	dirs := knownPathDirs()
 	out := make([]string, 0, len(dirs)*2)

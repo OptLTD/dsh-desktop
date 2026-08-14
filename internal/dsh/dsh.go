@@ -295,10 +295,10 @@ func commandForInstallScript() (*exec.Cmd, string, error) {
 
 func childEnv(info noderuntime.Info) []string {
 	env := os.Environ()
+	env = prependPATH(env, appdir.NodeBinDir())
 	if info.Node.Path != "" {
 		env = prependPATH(env, filepath.Dir(info.Node.Path))
 	}
-	env = prependPATH(env, appdir.NodeBinDir())
 	registry := appdir.NPMRegistry(appdir.LoadMirrorMode())
 	env = append(env,
 		"DSH_HOME="+appdir.Path(),

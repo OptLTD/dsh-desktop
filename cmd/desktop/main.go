@@ -15,6 +15,7 @@ import (
 	"github.com/OptLTD/dsh-desktop/internal/appdir"
 	"github.com/OptLTD/dsh-desktop/internal/dsh"
 	"github.com/OptLTD/dsh-desktop/internal/launcher"
+	noderuntime "github.com/OptLTD/dsh-desktop/internal/runtime"
 	"github.com/OptLTD/dsh-desktop/internal/version"
 )
 
@@ -23,6 +24,8 @@ func main() {
 		slog.Error("app data dir", "error", err)
 		os.Exit(1)
 	}
+	noderuntime.EnsureUserEnv()
+	noderuntime.RefreshPATH()
 
 	inner := launcher.New()
 	defer inner.Stop()
@@ -48,7 +51,6 @@ func main() {
 			return
 		}
 		go func() {
-			defer prompting.Store(false)
 			msg := "关闭窗口将退出程序。确定要退出吗？"
 			if inner.OwnsSidecar() {
 				msg = "关闭窗口将退出程序，并停止本地 DeepSeek Harness 服务。\n确定要退出吗？"
@@ -59,20 +61,26 @@ func main() {
 			if runtime.GOOS == "windows" {
 				yesLabel, noLabel = "Yes", "No"
 			}
-			confirmed := false
 			dlg := app.Dialog.Question().
 				SetTitle("退出 DeepSeek Harness").
 				SetMessage(msg)
 			if win != nil {
 				dlg.AttachToWindow(win)
 			}
-			dlg.AddButton(yesLabel).OnClick(func() { confirmed = true })
-			cancel := dlg.AddButton(noLabel)
+			// macOS Show() returns before the alert is dismissed; doQuit
+			// must run in OnClick, not after Show().
+			dlg.AddButton(yesLabel).OnClick(func() {
+				prompting.Store(false)
+				doQuit()
+			})
+			cancel := dlg.AddButton(noLabel).OnClick(func() {
+				prompting.Store(false)
+			})
 			dlg.SetDefaultButton(cancel)
 			dlg.SetCancelButton(cancel)
 			dlg.Show()
-			if confirmed {
-				doQuit()
+			if runtime.GOOS == "windows" {
+				prompting.Store(false)
 			}
 		}()
 	}
