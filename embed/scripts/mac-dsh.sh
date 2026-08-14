@@ -44,7 +44,7 @@ fi
 if [[ "$MODE" == "standard" ]]; then
   REGISTRY="https://registry.npmjs.org"
 else
-  REGISTRY="https://registry.npmmirror.com"
+  REGISTRY="https://mirrors.huaweicloud.com/repository/npm"
 fi
 
 export npm_config_registry="$REGISTRY"

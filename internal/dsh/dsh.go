@@ -1,6 +1,7 @@
 package dsh
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -45,7 +46,7 @@ func (p *Process) AppendLog(line string) {
 
 // Ready reports whether the DSH web UI is responding (proxy-free).
 func Ready() bool {
-	client := httpx.DirectClient(800 * time.Millisecond)
+	client := httpx.DirectClient(250 * time.Millisecond)
 	resp, err := client.Get(DefaultURL + "/")
 	if err != nil {
 		return false
@@ -55,14 +56,78 @@ func Ready() bool {
 	return resp.StatusCode > 0
 }
 
+// Installed reports whether @deepseek-ai/dsh is already present under PackageHome.
+func Installed() bool {
+	return BinPath() != ""
+}
+
+// BinPath returns the npm shim for dsh, or empty if it is not installed.
+func BinPath() string {
+	home := appdir.PackageHome()
+	if goruntime.GOOS == "windows" {
+		cmd := filepath.Join(home, "node_modules", ".bin", "dsh.cmd")
+		if fileExists(cmd) {
+			return cmd
+		}
+	}
+	p := filepath.Join(home, "node_modules", ".bin", "dsh")
+	if fileExists(p) {
+		return p
+	}
+	return ""
+}
+
+func dshJSEntry() string {
+	pkgDir := filepath.Join(appdir.PackageHome(), "node_modules", "@deepseek-ai", "dsh")
+	data, err := os.ReadFile(filepath.Join(pkgDir, "package.json"))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Bin json.RawMessage `json:"bin"`
+	}
+	if json.Unmarshal(data, &meta) != nil || len(meta.Bin) == 0 {
+		return ""
+	}
+	rel := ""
+	var asString string
+	var asMap map[string]string
+	switch {
+	case json.Unmarshal(meta.Bin, &asString) == nil:
+		rel = asString
+	case json.Unmarshal(meta.Bin, &asMap) == nil:
+		if p, ok := asMap["dsh"]; ok {
+			rel = p
+		} else {
+			for _, p := range asMap {
+				rel = p
+				break
+			}
+		}
+	}
+	if rel == "" {
+		return ""
+	}
+	js := filepath.Join(pkgDir, filepath.FromSlash(rel))
+	if fileExists(js) {
+		return js
+	}
+	return ""
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
+}
+
 // Start launches dsh web unless the server is already up.
 // Returns (alreadyRunning, error).
 func (p *Process) Start(info noderuntime.Info) (already bool, err error) {
 	if Ready() {
-		p.AppendLog("检测到 127.0.0.1:3080 已在运行，直接打开。")
 		return true, nil
 	}
-	if !info.Npm.Found {
+	quiet := Installed() && os.Getenv("DSH_REINSTALL") != "1"
+	if !quiet && !info.Npm.Found {
 		return false, fmt.Errorf("npm 不可用")
 	}
 
@@ -77,7 +142,7 @@ func (p *Process) Start(info noderuntime.Info) (already bool, err error) {
 		return false, err
 	}
 
-	cmd, how, err := buildCommand()
+	cmd, how, err := buildCommand(info)
 	if err != nil {
 		return false, err
 	}
@@ -94,10 +159,12 @@ func (p *Process) Start(info noderuntime.Info) (already bool, err error) {
 		return false, err
 	}
 
-	p.AppendLog("启动: " + how)
-	p.AppendLog("npm 源: " + appdir.NPMRegistry(appdir.LoadMirrorMode()))
-	p.AppendLog("安装目录: " + appdir.PackageHome())
-	p.AppendLog("首次会由脚本安装 @deepseek-ai/dsh，可能需要几分钟，请稍候…")
+	if !quiet {
+		p.AppendLog("启动: " + how)
+		p.AppendLog("npm 源: " + appdir.NPMRegistry(appdir.LoadMirrorMode()))
+		p.AppendLog("安装目录: " + appdir.PackageHome())
+		p.AppendLog("首次会由脚本安装 @deepseek-ai/dsh，可能需要几分钟，请稍候…")
+	}
 	if err := cmd.Start(); err != nil {
 		return false, fmt.Errorf("start dsh: %w", err)
 	}
@@ -174,7 +241,30 @@ func (p *Process) Alive() bool {
 	return p.cmd != nil && p.cmd.Process != nil
 }
 
-func buildCommand() (*exec.Cmd, string, error) {
+func buildCommand(info noderuntime.Info) (*exec.Cmd, string, error) {
+	if os.Getenv("DSH_REINSTALL") != "1" {
+		if cmd, how, ok := commandForInstalled(info); ok {
+			return cmd, how, nil
+		}
+	}
+	return commandForInstallScript()
+}
+
+func commandForInstalled(info noderuntime.Info) (*exec.Cmd, string, bool) {
+	if js := dshJSEntry(); js != "" && info.Node.Path != "" {
+		return exec.Command(info.Node.Path, js, "web"), "dsh web", true
+	}
+	bin := BinPath()
+	if bin == "" {
+		return nil, "", false
+	}
+	if goruntime.GOOS == "windows" {
+		return exec.Command("cmd.exe", "/c", bin, "web"), "dsh web", true
+	}
+	return exec.Command(bin, "web"), "dsh web", true
+}
+
+func commandForInstallScript() (*exec.Cmd, string, error) {
 	mode := appdir.LoadMirrorMode()
 	switch goruntime.GOOS {
 	case "windows":
@@ -247,7 +337,10 @@ func prependPATH(env []string, dir string) []string {
 }
 
 // WaitReady polls until the web UI responds, the sidecar exits, or abort is closed.
-func WaitReady(alive func() bool, abort <-chan struct{}, logf func(string), snapshot func() string) (ready bool) {
+func WaitReady(alive func() bool, abort <-chan struct{}, logf func(string), snapshot func() string, poll time.Duration) (ready bool) {
+	if poll <= 0 {
+		poll = 400 * time.Millisecond
+	}
 	start := time.Now()
 	lastHint := start
 	for {
@@ -264,7 +357,7 @@ func WaitReady(alive func() bool, abort <-chan struct{}, logf func(string), snap
 		select {
 		case <-abort:
 			return false
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(poll):
 		}
 	}
 }
@@ -277,8 +370,8 @@ func waitHint(seconds int, snapshot func() string) string {
 	switch {
 	case strings.Contains(logs, "Starting:"):
 		return fmt.Sprintf("dsh web 已拉起，仍在等待 http://127.0.0.1:3080 …已等待 %d 秒", seconds)
-	case strings.Contains(logs, "http fetch") || strings.Contains(logs, "Installing"):
-		return fmt.Sprintf("仍在安装 npm 依赖（缓存校验后还要解压，这段几乎没有新日志）…已等待 %d 秒", seconds)
+	case strings.Contains(logs, "npm still running") || strings.Contains(logs, "http fetch") || strings.Contains(logs, "Installing"):
+		return fmt.Sprintf("仍在安装 npm 依赖（解压 node_modules 时 HTTP 日志会停）…已等待 %d 秒", seconds)
 	default:
 		return fmt.Sprintf("正在准备 DeepSeek Harness…已等待 %d 秒", seconds)
 	}

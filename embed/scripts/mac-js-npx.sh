@@ -22,8 +22,8 @@ else
 fi
 
 URLS_MAINLAND=(
-  "https://npmmirror.com/mirrors/node/v${NODE_VERSION}/${DIST}"
   "https://mirrors.huaweicloud.com/nodejs/release/v${NODE_VERSION}/${DIST}"
+  "https://npmmirror.com/mirrors/node/v${NODE_VERSION}/${DIST}"
   "https://nodejs.org/dist/v${NODE_VERSION}/${DIST}"
 )
 URLS_STANDARD=(
@@ -81,8 +81,8 @@ BIN="${INSTALL_DIR}/bin"
 export PATH="${BIN}:${PATH}"
 
 if [[ "$MODE" != "standard" ]] && command -v npm >/dev/null 2>&1; then
-  echo "Configuring npm registry to npmmirror..."
-  npm config set registry https://registry.npmmirror.com || true
+  echo "Configuring npm registry to Huawei Cloud..."
+  npm config set registry https://mirrors.huaweicloud.com/repository/npm || true
 fi
 
 if ! command -v node >/dev/null 2>&1 || ! command -v npx >/dev/null 2>&1; then

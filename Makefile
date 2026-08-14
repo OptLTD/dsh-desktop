@@ -27,6 +27,8 @@ macos-app:
 	cp build/darwin/icons.icns "bin/$(APP_NAME).app/Contents/Resources/"
 	cp dsh-desktop "bin/$(APP_NAME).app/Contents/MacOS/$(APP_NAME)"
 	rm -rf "bin/$(APP_NAME).app/Contents/Resources/dsh"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(APP_VERSION)" "bin/$(APP_NAME).app/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(APP_VERSION)" "bin/$(APP_NAME).app/Contents/Info.plist"
 	codesign --force --deep --sign - "bin/$(APP_NAME).app"
 	@echo "App: bin/$(APP_NAME).app"
 
@@ -41,6 +43,7 @@ windows:
 	cp bin/$(APP_NAME)-amd64.exe build/windows/nsis/$(APP_NAME)-amd64.exe
 	cp bin/$(APP_NAME)-arm64.exe build/windows/nsis/$(APP_NAME)-arm64.exe
 	cd build/windows/nsis && makensis \
+		-DINFO_PRODUCTVERSION=$(APP_VERSION) \
 		-DARG_WAILS_AMD64_BINARY=$(APP_NAME)-amd64.exe \
 		-DARG_WAILS_ARM64_BINARY=$(APP_NAME)-arm64.exe \
 		project.nsi || echo "warning: makensis failed; portable exes are in bin/ (Homebrew makensis 3.11 on macOS ARM may crash)"

@@ -61,6 +61,13 @@ function Get-NpmCli {
     return $null
 }
 
+function Quote-CmdArg([string]$s) {
+    if ($s -match '[\s"&<>^|]') {
+        return '"' + ($s -replace '"', '""') + '"'
+    }
+    return $s
+}
+
 function Invoke-Npm {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$NpmArgs)
     $node = Get-NodeExe
@@ -68,9 +75,10 @@ function Invoke-Npm {
     if (-not $node -or -not $cli) {
         throw "npm is incomplete: npm-cli.js not found. Reinstall Node.js from the splash page."
     }
-    # cmd.exe streams output immediately; PowerShell buffers native commands until exit.
-    $argLine = ($NpmArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
-    cmd /c "`"$node`" `"$cli`" $argLine"
+    # cmd /c keeps stdout/stderr on the pipe the desktop app already reads.
+    # Do not Start-Process+redirect: the pipe fills and npm freezes (no new logs, same node_modules count).
+    $argLine = ($NpmArgs | ForEach-Object { Quote-CmdArg $_ }) -join ' '
+    cmd /c "$(Quote-CmdArg $node) $(Quote-CmdArg $cli) $argLine"
     if ($LASTEXITCODE -ne 0) {
         throw "npm exited with code $LASTEXITCODE"
     }
@@ -104,7 +112,7 @@ if ($env:NPM_CONFIG_CACHE) {
 if ($mode -eq "standard") {
     $Registry = "https://registry.npmjs.org"
 } else {
-    $Registry = "https://registry.npmmirror.com"
+    $Registry = "https://mirrors.huaweicloud.com/repository/npm"
 }
 
 $env:npm_config_registry = $Registry
@@ -115,6 +123,8 @@ $env:npm_config_fund = "true"
 $env:npm_config_audit = "false"
 $env:npm_config_progress = "true"
 $env:npm_config_loglevel = "http"
+$env:npm_config_fetch_retries = "2"
+$env:npm_config_fetch_timeout = "60000"
 Remove-Item Env:CI -ErrorAction SilentlyContinue
 
 New-Item -ItemType Directory -Path $Prefix -Force | Out-Null
@@ -137,7 +147,7 @@ function Install-Dsh {
         if (-not (Test-Path (Join-Path $Prefix "package.json"))) {
             Invoke-Npm init -y
         }
-        Invoke-Npm install --omit=dev --no-fund --no-audit --prefer-offline --loglevel http --progress true $Pkg
+        Invoke-Npm install --omit=dev --no-fund --no-audit --loglevel http --progress true $Pkg
     } finally {
         Pop-Location
     }

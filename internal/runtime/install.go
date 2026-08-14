@@ -41,7 +41,7 @@ func ExtractScript(name string) (string, error) {
 }
 
 // InstallNode starts the platform Node.js installer in the background.
-// mode is "mainland" (npmmirror first) or "standard" (nodejs.org first).
+// mode is "mainland" (Huawei Cloud first) or "standard" (nodejs.org first).
 func InstallNode(mode string) error {
 	if mode == "" {
 		mode = "mainland"

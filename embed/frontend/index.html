@@ -22,6 +22,22 @@
       background: var(--bg); color: var(--text);
       font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
+    .splash {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 14px;
+    }
+    .splash .label {
+      color: var(--muted); font-size: 14px;
+    }
+    .splash .spinner {
+      width: 28px; height: 28px;
+      border-width: 3px;
+    }
+    .wrap[hidden], .splash[hidden], [hidden] {
+      display: none !important;
+    }
     .wrap {
       min-height: 100%;
       display: flex; flex-direction: column;
@@ -49,6 +65,19 @@
     .phase {
       margin-top: 10px; font-size: 13px;
     }
+    .loading {
+      display: flex; align-items: center; gap: 12px;
+      min-height: 28px;
+    }
+    .loading .phase { margin-top: 0; }
+    .spinner {
+      width: 18px; height: 18px; flex-shrink: 0;
+      border: 2px solid var(--line);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
     .actions { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .toolbar {
       margin-top: 16px;
@@ -92,6 +121,11 @@
       font-size: 11px;
       white-space: pre-wrap;
       word-break: break-word;
+      cursor: text;
+      user-select: text;
+      -webkit-user-select: text;
+      --wails-draggable: no-drag;
+      -webkit-app-region: no-drag;
     }
     .hint { margin-top: 12px; color: var(--muted); font-size: 12px; }
     .title-drag {
@@ -107,27 +141,25 @@
 </head>
 <body>
   <div class="title-drag" aria-hidden="true"></div>
-  <div class="wrap">
+  <div id="splash" class="splash">
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="splash-label" class="label">正在启动…</div>
+  </div>
+  <div class="wrap" id="wrap" hidden>
     <header>
       <h1>DeepSeek Harness</h1>
       <p>正在准备本地服务 · http://127.0.0.1:3080</p>
     </header>
 
     <div class="card">
-      <div class="row">
-        <div>
-          <div class="label">Node.js</div>
-          <div id="node-status" class="warn">检测中…</div>
-        </div>
-        <div>
-          <div class="label">npm / npx</div>
-          <div id="npm-status" class="warn">检测中…</div>
-        </div>
+      <div id="loading" class="loading">
+        <div class="spinner" aria-hidden="true"></div>
+        <div id="phase" class="phase warn">正在检测运行环境</div>
       </div>
-      <div id="phase" class="phase warn">正在检测运行环境</div>
+      <p class="hint" id="wait-hint" hidden>首次使用安装过程可能要 5–10 分钟，请稍作等待</p>
       <div id="error" class="phase err" hidden></div>
 
-      <div class="toolbar" id="mirror-actions">
+      <div class="toolbar" id="mirror-actions" hidden>
         <div class="toolbar-start">
           <div class="seg">
             <button id="mode-mainland" class="on" type="button">国内镜像</button>
@@ -135,7 +167,7 @@
           </div>
           <p class="hint" id="mirror-hint">启动 DeepSeek Harness 需要先安装部分依赖。</p>
           <p class="hint" id="install-hint" hidden>
-            将安装到用户目录，无需管理员权限。完成后会自动启动。
+            首次使用安装过程可能要 5–10 分钟，请稍作等待
           </p>
         </div>
         <div class="toolbar-end" id="install-actions" hidden>
@@ -145,10 +177,22 @@
       </div>
     </div>
 
-    <pre id="logs">等待日志…</pre>
+    <pre id="logs" hidden>等待日志…</pre>
   </div>
   <script>
     let mode = 'mainland'
+    let lastLogs = ''
+    let logsPinned = true
+    const logsEl = document.getElementById('logs')
+    logsEl.addEventListener('scroll', () => {
+      const gap = logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight
+      logsPinned = gap < 48
+    })
+    function logsSelecting() {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+      return logsEl.contains(sel.anchorNode) && logsEl.contains(sel.focusNode)
+    }
 
     async function api(path, opts) {
       const res = await fetch(path, opts)
@@ -163,7 +207,7 @@
       detecting: '正在检测运行环境',
       need_install: '需要先安装运行依赖',
       installing: '正在安装依赖，请稍候…',
-      starting: '正在启动 DeepSeek Harness，首次可能需要几分钟…',
+      starting: '正在启动 DeepSeek Harness…',
       ready: '服务已就绪，正在打开界面…',
       error: '启动失败',
     }
@@ -174,38 +218,31 @@
       el.className = cls || ''
     }
 
-    function binLabel(b, name) {
-      if (!b || !b.found) return { text: name + ' 未找到', cls: 'warn' }
-      return { text: (b.version || name + ' 已找到'), cls: 'ok' }
-    }
-
     async function refresh() {
       try {
         const st = await api('/api/status')
-        const rt = st.runtime || {}
-        const node = binLabel(rt.node, 'Node')
-        setText('node-status', node.text + (rt.satisfies === false && rt.node && rt.node.found ? '（版本过低）' : ''), rt.satisfies ? 'ok' : 'warn')
-        const npmOk = rt.npm && rt.npm.found && rt.npx && rt.npx.found
-        if (npmOk) {
-          setText('npm-status', (rt.npm.version || 'npm') + ' / npx 就绪', 'ok')
-        } else if (rt.node && rt.node.found) {
-          setText('npm-status', 'npm 不完整，请重新安装 Node', 'warn')
-        } else {
-          setText('npm-status', 'npm 或 npx 未找到', 'warn')
-        }
-
         const phase = st.phase || 'detecting'
-        setText('phase', phaseText[phase] || phase, phase === 'error' ? 'err' : (phase === 'ready' ? 'ok' : 'warn'))
+        const firstRun = !!st.firstRun
+        const showWrap = phase === 'need_install' || phase === 'installing' || phase === 'error' || (firstRun && phase === 'starting')
+        const showLogs = phase === 'error' || (firstRun && (phase === 'installing' || phase === 'starting'))
+        document.getElementById('splash').hidden = showWrap
+        document.getElementById('splash-label').textContent = '正在启动…'
+        document.getElementById('wrap').hidden = !showWrap
+        document.getElementById('loading').hidden = false
+        document.querySelector('#loading .spinner').hidden = phase === 'error'
+        setText('phase', phaseText[phase] || phase, phase === 'error' ? 'err' : 'warn')
+
         const errEl = document.getElementById('error')
         if (st.error) { errEl.hidden = false; errEl.textContent = st.error } else { errEl.hidden = true }
 
-        const need = phase === 'need_install' || phase === 'error' || phase === 'installing'
-        document.getElementById('install-actions').hidden = !need
+        document.getElementById('mirror-actions').hidden = !showWrap
+        document.getElementById('install-actions').hidden = !showWrap
         document.getElementById('install-hint').hidden = phase !== 'need_install' && phase !== 'installing'
-        document.getElementById('mirror-actions').hidden = phase === 'ready'
-        document.getElementById('mirror-hint').hidden = phase === 'ready'
-        document.getElementById('btn-install').disabled = phase === 'installing' || phase === 'starting' || phase === 'ready'
+        document.getElementById('wait-hint').hidden = !(firstRun && (phase === 'installing' || phase === 'starting'))
+        document.getElementById('mirror-hint').hidden = false
+        document.getElementById('btn-install').disabled = phase === 'installing'
         document.getElementById('btn-install').textContent = phase === 'installing' ? '正在安装…' : '开始安装'
+        logsEl.hidden = !showLogs
 
         if (st.mirror && st.mirror !== mode) {
           mode = st.mirror
@@ -213,16 +250,22 @@
           document.getElementById('mode-standard').classList.toggle('on', mode === 'standard')
         }
 
-        if (st.logs) {
-          const el = document.getElementById('logs')
-          el.textContent = st.logs
-          el.scrollTop = el.scrollHeight
+        if (showLogs && st.logs && st.logs !== lastLogs && !logsSelecting()) {
+          const pinned = logsPinned
+          logsEl.textContent = st.logs
+          lastLogs = st.logs
+          if (pinned) logsEl.scrollTop = logsEl.scrollHeight
         }
         if (phase === 'ready' && st.url) {
           window.location.href = st.url
         }
       } catch (e) {
+        document.getElementById('splash').hidden = true
+        document.getElementById('wrap').hidden = false
+        document.getElementById('mirror-actions').hidden = false
+        document.getElementById('install-actions').hidden = false
         setText('phase', '无法连接桌面服务: ' + (e.message || e), 'err')
+        document.querySelector('#loading .spinner').hidden = true
       }
     }
 

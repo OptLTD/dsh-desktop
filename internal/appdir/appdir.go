@@ -65,7 +65,7 @@ func NodeBinDir() string {
 const (
 	MirrorMainland   = "mainland"
 	MirrorStandard   = "standard"
-	RegistryMainland = "https://registry.npmmirror.com"
+	RegistryMainland = "https://mirrors.huaweicloud.com/repository/npm"
 	RegistryStandard = "https://registry.npmjs.org"
 )
 
@@ -81,7 +81,7 @@ func NormalizeMirror(mode string) string {
 	return MirrorMainland
 }
 
-// LoadMirrorMode is the last chosen Node/npm mirror (mainland = npmmirror).
+// LoadMirrorMode is the last chosen Node/npm mirror (mainland = Huawei Cloud first).
 func LoadMirrorMode() string {
 	b, err := os.ReadFile(mirrorModeFile())
 	if err != nil {

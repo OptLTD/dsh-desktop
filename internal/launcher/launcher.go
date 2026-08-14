@@ -21,22 +21,26 @@ const (
 )
 
 type Status struct {
-	Phase   Phase            `json:"phase"`
-	URL     string           `json:"url"`
-	Error   string           `json:"error"`
-	Logs    string           `json:"logs"`
-	Mirror  string           `json:"mirror"`
-	Runtime noderuntime.Info `json:"runtime"`
+	Phase    Phase            `json:"phase"`
+	URL      string           `json:"url"`
+	Error    string           `json:"error"`
+	Logs     string           `json:"logs"`
+	Mirror   string           `json:"mirror"`
+	FirstRun bool             `json:"firstRun"`
+	Runtime  noderuntime.Info `json:"runtime"`
 }
 
 type Launcher struct {
-	mu      sync.Mutex
-	phase   Phase
-	errMsg  string
-	proc    *dsh.Process
-	onReady func(url string)
-	stop    chan struct{}
-	once    sync.Once
+	mu             sync.Mutex
+	phase          Phase
+	errMsg         string
+	proc           *dsh.Process
+	onReady        func(url string)
+	stop           chan struct{}
+	once           sync.Once
+	cachedRuntime  noderuntime.Info
+	runtimeAt      time.Time
+	firstRunSticky bool
 }
 
 func New() *Launcher {
@@ -54,8 +58,7 @@ func (l *Launcher) OnReady(fn func(url string)) {
 }
 
 func (l *Launcher) Status() Status {
-	info := noderuntime.Detect()
-	info.Installing = noderuntime.Installing()
+	info := l.detectRuntime(false)
 	l.mu.Lock()
 	phase := l.phase
 	errMsg := l.errMsg
@@ -63,22 +66,54 @@ func (l *Launcher) Status() Status {
 	if info.Installing && phase != PhaseReady && phase != PhaseStarting {
 		phase = PhaseInstalling
 	}
-	logs := l.proc.Logs()
-	if installLog := noderuntime.InstallLog(); installLog != "" && (phase == PhaseInstalling || phase == PhaseNeedInstall) {
-		if logs != "" {
-			logs = installLog + "\n" + logs
-		} else {
-			logs = installLog
+	firstRun := !dsh.Installed() || phase == PhaseInstalling || phase == PhaseNeedInstall || info.Installing
+	l.mu.Lock()
+	if l.firstRunSticky {
+		firstRun = true
+	}
+	l.mu.Unlock()
+	logs := ""
+	if firstRun || phase == PhaseError {
+		logs = l.proc.Logs()
+		if installLog := noderuntime.InstallLog(); installLog != "" && (phase == PhaseInstalling || phase == PhaseNeedInstall) {
+			if logs != "" {
+				logs = installLog + "\n" + logs
+			} else {
+				logs = installLog
+			}
 		}
 	}
 	return Status{
-		Phase:   phase,
-		URL:     dsh.DefaultURL,
-		Error:   errMsg,
-		Logs:    logs,
-		Mirror:  appdir.LoadMirrorMode(),
-		Runtime: info,
+		Phase:    phase,
+		URL:      dsh.DefaultURL,
+		Error:    errMsg,
+		Logs:     logs,
+		Mirror:   appdir.LoadMirrorMode(),
+		FirstRun: firstRun,
+		Runtime:  info,
 	}
+}
+
+func (l *Launcher) detectRuntime(force bool) noderuntime.Info {
+	l.mu.Lock()
+	phase := l.phase
+	cached := l.cachedRuntime
+	at := l.runtimeAt
+	l.mu.Unlock()
+
+	reuse := !force && cached.Node.Path != "" && (phase == PhaseStarting || phase == PhaseReady || time.Since(at) < 1500*time.Millisecond)
+	if reuse {
+		cached.Installing = noderuntime.Installing()
+		return cached
+	}
+
+	info := noderuntime.Detect()
+	info.Installing = noderuntime.Installing()
+	l.mu.Lock()
+	l.cachedRuntime = info
+	l.runtimeAt = time.Now()
+	l.mu.Unlock()
+	return info
 }
 
 func (l *Launcher) SetMirror(mode string) {
@@ -98,6 +133,8 @@ func (l *Launcher) Retry() {
 	}
 	l.phase = PhaseDetecting
 	l.errMsg = ""
+	l.runtimeAt = time.Time{}
+	l.firstRunSticky = false
 	l.mu.Unlock()
 }
 
@@ -151,13 +188,19 @@ func (l *Launcher) Run() {
 			continue
 		}
 
-		if !info.Node.Found || !info.Npm.Found || !info.Satisfies {
+		installed := dsh.Installed()
+		needNode := !info.Node.Found || !info.Satisfies
+		needNpm := !installed && !info.Npm.Found
+		if needNode || needNpm {
 			hint := noderuntime.VersionHint(info)
 			l.setPhase(PhaseNeedInstall, hint)
 			time.Sleep(time.Second)
 			continue
 		}
 
+		l.mu.Lock()
+		l.firstRunSticky = !installed
+		l.mu.Unlock()
 		l.setPhase(PhaseStarting, "")
 		already, err := l.proc.Start(info)
 		if err != nil {
@@ -174,7 +217,13 @@ func (l *Launcher) Run() {
 			}
 		}
 
-		if dsh.WaitReady(l.proc.Alive, l.stop, l.proc.AppendLog, l.proc.Logs) {
+		var logf func(string)
+		poll := 150 * time.Millisecond
+		if !installed {
+			logf = l.proc.AppendLog
+			poll = 400 * time.Millisecond
+		}
+		if dsh.WaitReady(l.proc.Alive, l.stop, logf, l.proc.Logs, poll) {
 			l.markReady()
 			return
 		}
@@ -211,6 +260,9 @@ func (l *Launcher) waitUntilRetry() bool {
 }
 
 func (l *Launcher) markReady() {
+	l.mu.Lock()
+	l.firstRunSticky = false
+	l.mu.Unlock()
 	l.setPhase(PhaseReady, "")
 	l.mu.Lock()
 	cb := l.onReady

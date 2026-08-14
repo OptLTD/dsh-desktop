@@ -78,8 +78,7 @@ func main() {
 	}
 
 	app = application.New(application.Options{
-		Name:        "DeepSeek Harness",
-		Description: "Desktop wrapper for DeepSeek Harness",
+		Name: "DeepSeek Harness", Description: "Desktop wrapper for DeepSeek Harness",
 		Assets: application.AssetOptions{
 			Handler: splashHandler(inner),
 		},

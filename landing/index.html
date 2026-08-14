@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeepSeek Harness Desktop — 本机一键启动</title>
+  <meta name="description" content="DeepSeek Harness 桌面外壳：自动准备 Node.js，启动本地 dsh web，窗口打开 http://127.0.0.1:3080。数据留在本机。" />
+  <link rel="icon" href="images/appicon.png" type="image/png" />
+  <style>
+    :root {
+      --brand: #0f9d92;
+      --brand-deep: #0b7a72;
+      --ink: #e8eef0;
+      --muted: #8b9aa0;
+      --line: rgba(255, 255, 255, 0.1);
+      --paper: #0b1012;
+      --panel: #12191c;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --font-display: "Songti SC", "STSong", "Songti", "Noto Serif CJK SC", Georgia, serif;
+      --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-body);
+      color: var(--ink);
+      background: var(--paper);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    .top {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      z-index: 2;
+    }
+    .top__inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      min-height: 3.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .top__brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .top__brand img { width: 28px; height: 28px; }
+    .top__links {
+      display: flex;
+      gap: 1rem;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+    .top__links a:hover { color: #fff; }
+
+    .hero {
+      min-height: 100svh;
+      display: grid;
+      align-items: center;
+      isolation: isolate;
+      overflow: hidden;
+      background:
+        radial-gradient(900px 480px at 80% 8%, rgba(15, 157, 146, 0.22), transparent 58%),
+        radial-gradient(700px 360px at 12% 90%, rgba(15, 157, 146, 0.08), transparent 55%),
+        var(--paper);
+    }
+    .hero__inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      padding: 5.5rem 0 3.5rem;
+      text-align: center;
+      animation: rise 0.9s var(--ease) both;
+    }
+    .hero__icon {
+      width: 112px; height: 112px;
+      margin: 0 auto 1.4rem;
+      filter: drop-shadow(0 0 28px rgba(15, 157, 146, 0.35));
+    }
+    .hero h1 {
+      font-family: var(--font-display);
+      font-weight: 560;
+      font-size: clamp(2rem, 5vw, 3.1rem);
+      letter-spacing: 0.06em;
+      line-height: 1.15;
+      margin-bottom: 0.75rem;
+    }
+    .hero__lead {
+      max-width: 38ch;
+      margin: 0 auto 1.85rem;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      min-height: 2.85rem;
+      padding: 0.7rem 1.2rem;
+      border-radius: 0.55rem;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid transparent;
+      transition: transform 0.25s var(--ease), background 0.25s var(--ease), border-color 0.25s var(--ease);
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn--primary { background: #fff; color: var(--brand-deep); }
+    .btn--primary:hover { background: #e8fbf8; }
+    .btn--ghost {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #fff;
+    }
+    .btn--ghost:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.4);
+    }
+    .ver-note {
+      margin-top: 0.95rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .features {
+      padding: clamp(3.5rem, 8vw, 5.5rem) 0;
+      border-top: 1px solid var(--line);
+    }
+    .features__inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      display: grid;
+      gap: 1rem;
+    }
+    @media (min-width: 800px) {
+      .features__inner { grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+      padding: 1.45rem 1.4rem 1.5rem;
+    }
+    .card__kicker {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--brand);
+      margin-bottom: 0.55rem;
+    }
+    .card h2 {
+      font-family: var(--font-display);
+      font-weight: 560;
+      font-size: 1.35rem;
+      margin-bottom: 0.55rem;
+    }
+    .card p { color: var(--muted); font-size: 0.95rem; }
+
+    .download {
+      min-height: 70svh;
+      display: grid;
+      align-items: center;
+      padding: clamp(4rem, 8vw, 5.5rem) 0;
+      background: linear-gradient(160deg, #0f9d92 0%, #0b7a72 42%, #134e4a 100%);
+      color: #ecfdf8;
+    }
+    .download__inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      text-align: center;
+    }
+    .download h2 {
+      font-family: var(--font-display);
+      font-weight: 560;
+      font-size: clamp(1.7rem, 3vw, 2.25rem);
+      margin-bottom: 0.55rem;
+    }
+    .download__lead {
+      color: rgba(236, 253, 248, 0.78);
+      margin: 0 auto 1.5rem;
+      max-width: 42ch;
+    }
+    .download .cta-row { margin-bottom: 0.85rem; }
+    .download .btn--primary { color: var(--brand-deep); }
+    .download__meta {
+      font-size: 0.85rem;
+      color: rgba(236, 253, 248, 0.65);
+    }
+    .download__meta a {
+      text-decoration: underline;
+      text-underline-offset: 0.18em;
+    }
+
+    .contact {
+      padding: clamp(3.5rem, 7vw, 5rem) 0;
+      border-top: 1px solid var(--line);
+    }
+    .contact__inner {
+      width: min(1120px, calc(100% - 2.5rem));
+      margin: 0 auto;
+      text-align: center;
+    }
+    .contact h2 {
+      font-family: var(--font-display);
+      font-weight: 560;
+      font-size: 1.6rem;
+      margin-bottom: 0.45rem;
+    }
+    .contact__lead { color: var(--muted); margin-bottom: 0.85rem; }
+    .contact__mail {
+      color: var(--brand);
+      font-weight: 600;
+      border-bottom: 1px solid transparent;
+    }
+    .contact__mail:hover { border-bottom-color: var(--brand); }
+
+    footer {
+      padding: 1.5rem 0 2rem;
+      text-align: center;
+      font-size: 0.85rem;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+    }
+    footer a { color: var(--brand); }
+
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(18px); }
+      to { opacity: 1; transform: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="top__inner">
+      <a class="top__brand" href="#">
+        <img src="images/appicon.png" alt="" width="28" height="28" />
+        DeepSeek Harness
+      </a>
+      <nav class="top__links">
+        <a href="#download">下载</a>
+        <a href="https://www.deepseek.com/harness/" target="_blank" rel="noreferrer">官方文档</a>
+      </nav>
+    </div>
+  </div>
+
+  <header class="hero">
+    <div class="hero__inner">
+      <img class="hero__icon" src="images/appicon.png" alt="" width="112" height="112" />
+      <h1>DeepSeek Harness</h1>
+      <p class="hero__lead">桌面外壳，本机一键启动。自动准备 Node.js，打开本地 Harness 界面，数据留在自己电脑上。</p>
+      <div class="cta-row" id="hero-cta">
+        <a class="btn btn--primary" id="dl-mac" href="#download">下载 macOS</a>
+        <a class="btn btn--ghost" id="dl-win" href="#download">下载 Windows</a>
+      </div>
+      <p class="ver-note" id="hero-ver">正在获取最新版本…</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="features" id="features">
+      <div class="features__inner">
+        <article class="card">
+          <p class="card__kicker">本地启动</p>
+          <h2>不必记命令</h2>
+          <p>包装官方 <code>dsh web</code>，启动后窗口直达 <code>http://127.0.0.1:3080</code>。</p>
+        </article>
+        <article class="card">
+          <p class="card__kicker">环境就绪</p>
+          <h2>没有 Node 也能装</h2>
+          <p>检测本机 Node 22.19+ / 24+；缺失时可一键装到用户目录，不改系统。</p>
+        </article>
+        <article class="card">
+          <p class="card__kicker">国内镜像</p>
+          <h2>首次安装更快</h2>
+          <p>可选华为云 npm 源。安装包不内置 Harness，就绪后按需拉取。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="download" id="download">
+      <div class="download__inner">
+        <h2>下载桌面版</h2>
+        <p class="download__lead">macOS（Apple Silicon）与 Windows 安装包（含 x64 / ARM）。装在本机运行，服务只监听本机。</p>
+        <div class="cta-row">
+          <a class="btn btn--primary" id="dl-mac-2" href="#">macOS arm64</a>
+          <a class="btn btn--ghost" id="dl-win-2" href="#">Windows 安装包</a>
+        </div>
+        <p class="download__meta" id="dl-meta">正在获取最新版本…</p>
+      </div>
+    </section>
+
+    <section class="contact" id="contact">
+      <div class="contact__inner">
+        <h2>问题与反馈</h2>
+        <p class="contact__lead">使用问题或建议，欢迎发邮件。</p>
+        <a class="contact__mail" href="mailto:chnwine@qq.com?subject=DeepSeek%20Harness%20Desktop%20%E5%8F%8D%E9%A6%88">chnwine@qq.com</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>DeepSeek Harness Desktop · Option Ltd · <a href="mailto:chnwine@qq.com">chnwine@qq.com</a></p>
+  </footer>
+
+  <script>
+    const ASSET_BASE = "https://dl.option.ltd/dsh-desktop";
+    const FALLBACK = {
+      version: "0.1.0",
+      mac: ASSET_BASE + "/DSH-0.1.0-arm64.zip",
+      win: ASSET_BASE + "/DSH-0.1.0-installer.exe",
+    };
+    const UPDATE_URL = ASSET_BASE + "/update.json";
+
+    function applyDownloads(d) {
+      const map = [
+        ["dl-mac", d.mac],
+        ["dl-mac-2", d.mac],
+        ["dl-win", d.win],
+        ["dl-win-2", d.win],
+      ];
+      for (const [id, href] of map) {
+        const el = document.getElementById(id);
+        if (el && href) el.href = href;
+      }
+      const note = d.version ? `当前版本 v${d.version} · Windows 为安装包` : "";
+      const meta = document.getElementById("dl-meta");
+      const hero = document.getElementById("hero-ver");
+      if (meta && note) meta.textContent = note;
+      if (hero && d.version) hero.textContent = `当前版本 v${d.version}`;
+    }
+
+    function fromManifest(m) {
+      const version = m.version || "";
+      const arts = Array.isArray(m.artifacts) ? m.artifacts : [];
+      const mac =
+        (arts.find((a) => a.platform === "darwin" && a.arch === "arm64") || {}).url || "";
+      const win = version ? `${ASSET_BASE}/DSH-${version}-installer.exe` : "";
+      return { version, mac, win };
+    }
+
+    applyDownloads(FALLBACK);
+    fetch(UPDATE_URL, { cache: "no-cache" })
+      .then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      })
+      .then((m) => {
+        const d = fromManifest(m);
+        if (d.mac || d.win) applyDownloads({ ...FALLBACK, ...d });
+      })
+      .catch(() => {
+        /* keep FALLBACK */
+      });
+  </script>
+</body>
+</html>

@@ -30,8 +30,8 @@ if ($env:DSH_NODE_HOME) {
 $TempDir = New-Item -ItemType Directory -Path ([System.IO.Path]::GetTempPath() + [System.Guid]::NewGuid().ToString())
 
 $zip_mainland = @(
-    "https://npmmirror.com/mirrors/node/v$NodeVersion/$ZipFile",
     "https://mirrors.huaweicloud.com/nodejs/release/v$NodeVersion/$ZipFile",
+    "https://npmmirror.com/mirrors/node/v$NodeVersion/$ZipFile",
     "https://nodejs.org/dist/v$NodeVersion/$ZipFile"
 )
 $zip_standard = @(
@@ -128,8 +128,8 @@ try {
     $npmCmd = Join-Path $PortableHome "npm.cmd"
     $nodeExe = Join-Path $PortableHome "node.exe"
     if ($npmMirror) {
-        Write-Color "Configuring npm registry to npmmirror..." Cyan
-        & $npmCmd config set registry https://registry.npmmirror.com
+        Write-Color "Configuring npm registry to Huawei Cloud..." Cyan
+        & $npmCmd config set registry https://mirrors.huaweicloud.com/repository/npm
     }
 
     Write-Color "Node.js ready" Green

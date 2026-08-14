@@ -1,0 +1,281 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  # Public CDN (Worker on dl.option.ltd → R2 dsh-desktop/).
+  UPDATE_URL: https://dl.option.ltd/dsh-desktop/update.json
+  ASSET_BASE: https://dl.option.ltd/dsh-desktop
+
+jobs:
+  macos:
+    name: macOS .app
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      # Default setup-go cache packs GOCACHE+GOMODCACHE (~650MB) and is slower to
+      # restore than a fresh go mod download on tag releases.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" build/darwin/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" build/darwin/Info.plist
+
+      - name: Build macOS app
+        run: make macos APP_VERSION="${{ steps.ver.outputs.version }}"
+
+      - name: Package zip
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          # Platform is implied by extension (.zip = macOS app). Arch stays in the name.
+          ditto -c -k --keepParent bin/DSH.app "bin/DSH-${VERSION}-arm64.zip"
+          ls -lh bin/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: bin/DSH-*-arm64.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - name: Cache wails3 CLI
+        uses: actions/cache@v4
+        with:
+          # Pin to the same Wails version as go.mod.
+          path: ~/go/bin
+          key: wails3-v3.0.0-beta.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Download Go modules
+        shell: bash
+        run: go mod download
+
+      - name: Install NSIS + make + wails3
+        shell: bash
+        run: |
+          choco install nsis make -y --no-progress
+          if [[ ! -x "$(go env GOPATH)/bin/wails3" && ! -x "$(go env GOPATH)/bin/wails3.exe" ]]; then
+            go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.3
+          fi
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Chocolatey NSIS shim or classic install path
+          if [[ -d "/c/Program Files (x86)/NSIS" ]]; then
+            echo "/c/Program Files (x86)/NSIS" >> "$GITHUB_PATH"
+          fi
+          if [[ -d "/c/ProgramData/chocolatey/bin" ]]; then
+            echo "/c/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Version from tag
+        id: ver
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if command -v jq >/dev/null && [[ -f build/windows/info.json ]]; then
+            tmp=$(mktemp)
+            jq --arg v "$VERSION" \
+              '.fixed.file_version = $v | .info["0000"].ProductVersion = $v' \
+              build/windows/info.json > "$tmp" && mv "$tmp" build/windows/info.json
+          fi
+
+      - name: Build Windows installer
+        shell: bash
+        run: |
+          # Ensure make recipes use bash (for loops / test / rm -f).
+          export SHELL="$(command -v bash)"
+          make windows SHELL="$(command -v bash)" APP_VERSION="${{ steps.ver.outputs.version }}"
+          ls -la bin/
+
+      - name: Rename artifacts
+        shell: bash
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          # Portable exes are what in-app updater swaps (not the NSIS installer).
+          # Platform is implied by .exe; arch stays in the name.
+          cp "bin/DSH-amd64.exe" "bin/DSH-${VERSION}-amd64.exe"
+          cp "bin/DSH-arm64.exe" "bin/DSH-${VERSION}-arm64.exe"
+          src="bin/DSH-installer.exe"
+          dst="bin/DSH-${VERSION}-installer.exe"
+          test -f "$src"
+          mv "$src" "$dst"
+          ls -lh bin/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            bin/DSH-*-installer.exe
+            bin/DSH-*-amd64.exe
+            bin/DSH-*-arm64.exe
+          if-no-files-found: error
+
+  publish:
+    name: GitHub Release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS + Wails update.json
+        env:
+          VERSION: ${{ github.ref_name }}
+          ASSET_BASE: ${{ env.ASSET_BASE }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION#v}"
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, time
+          version = os.environ["VERSION"].lstrip("v")
+          asset_base = os.environ["ASSET_BASE"].rstrip("/")
+          root = pathlib.Path(".")
+          artifacts = []
+
+          def add(name, platform, arch, filetype):
+              p = root / name
+              if not p.is_file():
+                  print(f"skip missing {name}")
+                  return
+              raw = p.read_bytes()
+              digest = base64.standard_b64encode(hashlib.sha256(raw).digest()).decode()
+              artifacts.append({
+                  "url": f"{asset_base}/{name}",
+                  "filename": name,
+                  "filetype": filetype,
+                  "platform": platform,
+                  "arch": arch,
+                  "size": len(raw),
+                  "digestAlgo": "sha256",
+                  "digest": digest,
+              })
+
+          add(f"DSH-{version}-arm64.zip", "darwin", "arm64", "zip")
+          add(f"DSH-{version}-amd64.exe", "windows", "amd64", "exe")
+          add(f"DSH-{version}-arm64.exe", "windows", "arm64", "exe")
+
+          manifest = {
+              "schemaVersion": 1,
+              "version": version,
+              "channel": "stable",
+              "name": f"DeepSeek Harness {version}",
+              "notes": "",
+              "publishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "artifacts": artifacts,
+          }
+          pathlib.Path("update.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(pathlib.Path("update.json").read_text())
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: DeepSeek Harness ${{ github.ref_name }}
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/**
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # GITHUB_TOKEN 创建的 Release 不会触发同仓库其它 workflow（GitHub 防递归限制）。
+      # 因此在这里直接把产物上传到 R2，不依赖 sync-to-r2 的 release 事件。
+      - name: Setup R2 credentials
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [[ -z "${R2_ACCESS_KEY_ID:-}" || -z "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+            echo "::warning::R2 secrets missing; skip CDN upload"
+            exit 0
+          fi
+          pip install --quiet awscli
+          mkdir -p ~/.aws
+          printf '%s\n' "[default]" \
+            "aws_access_key_id=${R2_ACCESS_KEY_ID}" \
+            "aws_secret_access_key=${R2_SECRET_ACCESS_KEY}" > ~/.aws/credentials
+          printf '%s\n' "[default]" "region=auto" > ~/.aws/config
+
+      - name: Upload release assets to R2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          R2_ENDPOINT_URL: ${{ vars.R2_ENDPOINT_URL }}
+          R2_PREFIX: dsh-desktop
+        run: |
+          if [[ -z "${R2_ACCESS_KEY_ID:-}" || -z "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+            echo "skip R2 upload"
+            exit 0
+          fi
+          if [[ -z "${R2_BUCKET_NAME:-}" || -z "${R2_ENDPOINT_URL:-}" ]]; then
+            echo "::error::Set repository variables R2_BUCKET_NAME and R2_ENDPOINT_URL"
+            exit 1
+          fi
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*)
+          [ ${#files[@]} -eq 0 ] && echo "No files in dist/" && exit 1
+          for f in "${files[@]}"; do
+            name="$(basename "$f")"
+            key="${R2_PREFIX}/${name}"
+            echo "Uploading $name → s3://${R2_BUCKET_NAME}/${key}"
+            aws s3 cp "$f" "s3://${R2_BUCKET_NAME}/${key}" \
+              --endpoint-url "$R2_ENDPOINT_URL" \
+              --no-progress
+          done
+          echo "R2 upload complete → https://dl.option.ltd/dsh-desktop/"
